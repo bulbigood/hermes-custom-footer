@@ -51,6 +51,25 @@ class FooterTest(unittest.TestCase):
         self.assertIsNone(callback(response_text=' ', platform='telegram'))
         self.assertEqual(callback(response_text='Answer', platform='telegram'), 'Answer\n\nfooter')
 
+    def test_exact_silence_markers_skip_footer_command(self):
+        callback = self.hook('print("footer")')
+        for response in ('[SILENT]', 'NO_REPLY', '  .no_reply.\n', 'no   reply', '[静默]'):
+            with self.subTest(response=response), patch.object(plugin, '_run', return_value='footer') as run:
+                self.assertIsNone(callback(response_text=response, platform='telegram'))
+                run.assert_not_called()
+
+    def test_silence_lookalikes_and_failure_text_keep_footer(self):
+        callback = self.hook('print("footer")')
+        for response in (
+            'The NO_REPLY marker is reserved.',
+            '[SILENT] is a control token.',
+            '(empty)',
+            "The model didn't produce a reply this time, even after retries. "
+            'Send `continue` to try again, or switch models with /model.',
+        ):
+            with self.subTest(response=response):
+                self.assertEqual(callback(response_text=response, platform='telegram'), f'{response}\n\nfooter')
+
     def test_footer_follows_recorded_cwd_for_current_terminal_session(self):
         script = str(Path(__file__).with_name('git_footer.py').resolve())
         callback = self.hook(command=[sys.executable, script], timeout_seconds=2)
