@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from agent.runtime_cwd import resolve_agent_cwd, scope_terminal_cwd, scoped_session_cwd
+from gateway.response_filters import is_intentional_silence_response
 from tools.approval import get_current_session_key
 from tools.terminal_scope import terminal_env
 from tools.terminal_tool import get_session_cwd
@@ -53,7 +54,8 @@ def _run(command, cwd, platform, timeout):
 
 def register(ctx):
     def append_footer(response_text: str, platform: str = '', session_id: str = '', **_kwargs) -> str | None:
-        if not response_text.strip():
+        # Leave silence markers intact so Hermes can decide whether to deliver them.
+        if not response_text.strip() or is_intentional_silence_response(response_text):
             return None
         command = ctx.get_config('command')
         if command is None:
