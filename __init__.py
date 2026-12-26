@@ -1,4 +1,4 @@
-"""Append the agent session ID or local command output to final replies."""
+"""Append stdout from an operator-configured local command to final replies."""
 
 import logging
 import os
@@ -18,9 +18,10 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _run(command, cwd, platform, timeout):
+def _run(command, cwd, platform, session_id, timeout):
     # No inherited gateway secrets or assistant text.
-    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'CUSTOM_FOOTER_PLATFORM': platform}
+    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8',
+           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or ''}
     with subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
@@ -57,26 +58,22 @@ def register(ctx):
         # Leave silence markers intact so Hermes can decide whether to deliver them.
         if not response_text.strip() or is_intentional_silence_response(response_text):
             return None
-        platforms = ctx.get_config('platforms')
-        if platforms is not None and (not isinstance(platforms, list)
-                or not all(isinstance(item, str) and item for item in platforms)
-                or platform not in platforms):
-            return None
         command = ctx.get_config('command')
-        mode = ctx.get_config('mode', 'command' if command is not None else 'session_id')
-        if mode == 'session_id':
-            if not session_id or not session_id.isprintable() or '`' in session_id or not session_id.strip():
-                return None
-            footer = f'`{session_id}`' if platform == 'telegram' else session_id
-            return _append(response_text, footer)
+        if command is None:
+            return None
+        platforms = ctx.get_config('platforms')
         timeout = ctx.get_config('timeout_seconds', 1.0)
         if (
-            mode != 'command' or not isinstance(command, list) or not command
+            not isinstance(command, list) or not command
             or not all(isinstance(arg, str) and '\x00' not in arg for arg in command)
             or not Path(command[0]).is_absolute()
+            or (platforms is not None and (not isinstance(platforms, list)
+                or not all(isinstance(item, str) and item for item in platforms)))
             or type(timeout) not in (int, float) or not 0 < timeout <= 5
         ):
             _LOG.warning('custom-footer: invalid plugin settings')
+            return None
+        if platforms is not None and platform not in platforms:
             return None
         if (terminal_env('TERMINAL_ENV', '').strip() or 'local') != 'local':
             return None
@@ -86,13 +83,10 @@ def register(ctx):
             recorded = get_session_cwd(key) if key else None
             declared = recorded or scoped_session_cwd() or scope_terminal_cwd()
             cwd = Path(declared).expanduser().absolute() if declared else resolve_agent_cwd()
-            footer = _run(command, cwd, platform, timeout)
+            footer = _run(command, cwd, platform, session_id, timeout)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             _LOG.warning('custom-footer: command skipped (%s)', type(exc).__name__)
             return None
-        return _append(response_text, footer)
-
-    def _append(response_text, footer):
         answer = response_text.rstrip()
         if not footer.strip() or answer == footer.rstrip() or answer.endswith('\n\n' + footer.rstrip()):
             return None

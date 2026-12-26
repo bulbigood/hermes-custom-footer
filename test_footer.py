@@ -29,25 +29,27 @@ class FooterTest(unittest.TestCase):
         self.assertEqual(ctx.name, 'transform_llm_output')
         return ctx.callback
 
-    def test_session_id(self):
+    def test_session_footer_command(self):
+        script = str(Path(__file__).resolve().with_name('session_footer.py'))
+        callback = self.hook(command=[sys.executable, script])
         sid = '20260101_120000_abc123'
-        self.assertEqual(self.hook()('Answer', 'cli', sid), f'Answer\n\n{sid}')
-        callback = self.hook('print("ignored")', mode='session_id', platforms=['telegram'])
-        with patch.object(plugin, '_run') as run:
-            answer = callback('Answer', 'telegram', sid)
-            self.assertEqual(answer, f'Answer\n\n`{sid}`')
-            self.assertIsNone(callback(answer, 'telegram', sid))
-            self.assertIsNone(callback('Answer', 'cli', sid))
-            self.assertIsNone(callback('NO_REPLY', 'telegram', sid))
-            self.assertIsNone(callback('Answer', 'telegram', ''))
-            self.assertIsNone(self.hook(mode='unknown')('Answer', 'telegram', sid))
-            run.assert_not_called()
+        self.assertEqual(callback('Answer', 'cli', sid), f'Answer\n\n{sid}')
+        answer = callback('Answer', 'telegram', sid)
+        self.assertEqual(answer, f'Answer\n\n`{sid}`')
+        self.assertIsNone(callback(answer, 'telegram', sid))
+        self.assertIsNone(callback('Answer', 'telegram', ''))
+        self.assertIsNone(self.hook()('Answer', 'telegram', sid))
+
+    def test_any_command_receives_transcript_id_not_routing_key(self):
+        callback = self.hook('import os; print(os.environ["CUSTOM_FOOTER_SESSION_ID"])')
+        with patch.object(plugin, 'get_current_session_key', return_value='routing-key'):
+            self.assertEqual(callback('Answer', 'cli', 'transcript'), 'Answer\n\ntranscript')
 
     def test_command_uses_session_cwd_and_literal_args(self):
         callback = self.hook(
             'import os,sys; print(os.getcwd()); print(sys.argv[1]); '
             'print(os.environ["CUSTOM_FOOTER_PLATFORM"]); print(repr(sys.stdin.read()))',
-            'space; $(literal)', mode='command',
+            'space; $(literal)',
         )
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp).resolve()
