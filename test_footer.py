@@ -33,9 +33,9 @@ class FooterTest(unittest.TestCase):
         script = str(Path(__file__).resolve().with_name('session_footer.py'))
         callback = self.hook(command=[sys.executable, script])
         sid = '20260101_120000_abc123'
-        self.assertEqual(callback('Answer', 'cli', sid), f'Answer\n\n{sid}')
+        self.assertEqual(callback('Answer', 'cli', sid), f'Answer\n\nSession: {sid}')
         answer = callback('Answer', 'telegram', sid)
-        self.assertEqual(answer, f'Answer\n\n`{sid}`')
+        self.assertEqual(answer, f'Answer\n\nSession: `{sid}`')
         self.assertIsNone(callback(answer, 'telegram', sid))
         self.assertIsNone(callback('Answer', 'telegram', ''))
         self.assertIsNone(self.hook()('Answer', 'telegram', sid))

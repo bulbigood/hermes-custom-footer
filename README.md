@@ -1,6 +1,6 @@
 # Hermes Custom Footer
 
-Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print only the agent session ID (inline code on Telegram). The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
+Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print `Session: <ID>` (only the ID is inline code on Telegram). The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
 
 ## Example: Telegram
 
