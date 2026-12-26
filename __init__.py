@@ -18,9 +18,10 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _run(command, cwd, platform, timeout):
+def _run(command, cwd, platform, session_id, timeout):
     # No inherited gateway secrets or assistant text.
-    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'CUSTOM_FOOTER_PLATFORM': platform}
+    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8',
+           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or ''}
     with subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
@@ -82,7 +83,7 @@ def register(ctx):
             recorded = get_session_cwd(key) if key else None
             declared = recorded or scoped_session_cwd() or scope_terminal_cwd()
             cwd = Path(declared).expanduser().absolute() if declared else resolve_agent_cwd()
-            footer = _run(command, cwd, platform, timeout)
+            footer = _run(command, cwd, platform, session_id, timeout)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             _LOG.warning('custom-footer: command skipped (%s)', type(exc).__name__)
             return None

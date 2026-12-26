@@ -1,6 +1,6 @@
 # Hermes Custom Footer
 
-Append a trusted local command's stdout to the final assistant reply. The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
+Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print `Session: <ID>` (only the ID is inline code on Telegram). The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
 
 ## Example: Telegram
 
@@ -34,7 +34,9 @@ Review the code and the command you plan to run before enabling the plugin. Do n
 
 ## Configure
 
-Clone this repository and, from its root, run the optional helper to configure the bundled Git footer in the installed plugin:
+For the session ID, merge [config.example.yaml](config.example.yaml) into the profile configuration using absolute paths and enable `custom-footer`. Missing IDs leave replies unchanged. All chat recipients can see the ID, so restrict `platforms` where needed.
+
+Alternatively, clone this repository and, from its root, run the optional helper to configure the bundled Git footer in the installed plugin:
 
 ```sh
 ./configure-git-footer.sh
@@ -43,7 +45,7 @@ hermes plugins enable custom-footer
 
 The helper overwrites only `command` and `timeout_seconds` for `custom-footer`. It finds the plugin using the active profile's config path. For a named profile, use `./configure-git-footer.sh --profile NAME` and pass `--profile NAME` to the Hermes commands as well. Start a fresh Hermes process, or restart the running gateway when convenient, to load the plugin.
 
-Alternatively, merge [config.example.yaml](config.example.yaml) into the file reported by `hermes config path`. Substitute actual absolute paths and retain other enabled plugins and settings. For a custom command, for example:
+For a custom command, for example:
 
 ```yaml
 plugins:
@@ -61,7 +63,7 @@ plugins:
 
 ## Runtime behavior
 
-The command runs in the local terminal's last recorded working directory for the current session, so it follows `cd`. If the terminal has not recorded a directory, it uses the session's configured working directory or the normal Hermes fallback. The command gets empty stdin and a minimal environment (`PATH`, `LANG`, `CUSTOM_FOOTER_PLATFORM`). It does not receive the reply text, model or session ID. Empty stdout, nonzero exit, invalid UTF-8, timeout or more than 16 KiB of output leaves the reply unchanged. Progress, notifications and individual messenger chunks are not processed. The footer is part of the final reply and **is saved in session history**.
+The command runs in the local terminal's last recorded working directory for the current session, so it follows `cd`. If the terminal has not recorded a directory, it uses the session's configured working directory or the normal Hermes fallback. The command gets empty stdin and a minimal environment (`PATH`, `LANG`, `CUSTOM_FOOTER_PLATFORM`, `CUSTOM_FOOTER_SESSION_ID`). Every configured command receives the agent transcript ID (empty if unavailable), not the routing key. It does not receive the reply text or model. Empty stdout, nonzero exit, invalid UTF-8, timeout or more than 16 KiB of output leaves the reply unchanged. Progress, notifications and individual messenger chunks are not processed. The footer is part of the final reply and **is saved in session history**.
 
 This is not a sandbox. The command runs with the Hermes user's permissions, and its stdout may be visible to chat recipients. Use trusted commands and scripts; do not print secrets. For the Git example, ahead/behind reflects the locally known upstream, not a live remote check.
 

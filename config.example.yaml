@@ -7,6 +7,6 @@ plugins:
       settings:
         command:
           - /absolute/path/to/python3
-          - /absolute/path/to/hermes-home/plugins/custom-footer/git_footer.py
+          - /absolute/path/to/hermes-home/plugins/custom-footer/session_footer.py
         timeout_seconds: 2.0
         # platforms: [telegram]
