@@ -33,4 +33,5 @@ esac
 command_json=$("$python" -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$python" "$script")
 run_hermes config set plugins.entries.custom-footer.settings.command "$command_json"
 run_hermes config set plugins.entries.custom-footer.settings.timeout_seconds 2.0
+run_hermes config set plugins.entries.custom-footer.settings.mode command
 printf 'Configured the bundled Git footer in %s. Plugin enablement was not changed.\n' "$config"

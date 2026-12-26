@@ -1,6 +1,6 @@
 # Hermes Custom Footer
 
-Append a trusted local command's stdout to the final assistant reply. The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
+Append the agent session ID or a trusted local command's stdout to the final assistant reply. The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
 
 ## Example: Telegram
 
@@ -16,7 +16,7 @@ For a detached checkout, the footer shows the first eight characters of the comm
 
 ## Install
 
-Requirements: Linux and Hermes Agent **0.21.5 or later** (release tag `v2026.9.24`). The bundled Git footer also requires Python 3.9+ and Git. Windows and remote terminal backends aren't supported by this plugin.
+Requirements: Linux and Hermes Agent **0.21.5 or later** (release tag `v2026.9.24`). The bundled Git footer also requires Python 3.9+ and Git. Command mode requires a local terminal backend.
 
 Use Hermes's native installer. Replace `OWNER` with the repository owner's GitHub handle:
 
@@ -34,14 +34,23 @@ Review the code and the command you plan to run before enabling the plugin. Do n
 
 ## Configure
 
-Clone this repository and, from its root, run the optional helper to configure the bundled Git footer in the installed plugin:
+For just the session ID, run:
+
+```sh
+hermes config set plugins.entries.custom-footer.settings.mode session_id
+hermes plugins enable custom-footer
+```
+
+This mode appends only the transcript ID (inline code in Telegram), not the chat routing key. No command runs. Missing IDs leave replies unchanged. All recipients can see the ID, so restrict `platforms` where needed. With no `mode`, an explicitly configured `command` selects command mode; otherwise the default is `session_id`.
+
+Alternatively, clone this repository and, from its root, run the optional helper to configure the bundled Git footer in the installed plugin:
 
 ```sh
 ./configure-git-footer.sh
 hermes plugins enable custom-footer
 ```
 
-The helper overwrites only `command` and `timeout_seconds` for `custom-footer`. It finds the plugin using the active profile's config path. For a named profile, use `./configure-git-footer.sh --profile NAME` and pass `--profile NAME` to the Hermes commands as well. Start a fresh Hermes process, or restart the running gateway when convenient, to load the plugin.
+The helper overwrites only `mode`, `command` and `timeout_seconds` for `custom-footer`. It finds the plugin using the active profile's config path. For a named profile, use `./configure-git-footer.sh --profile NAME` and pass `--profile NAME` to the Hermes commands as well. Start a fresh Hermes process, or restart the running gateway when convenient, to load the plugin.
 
 Alternatively, merge [config.example.yaml](config.example.yaml) into the file reported by `hermes config path`. Substitute actual absolute paths and retain other enabled plugins and settings. For a custom command, for example:
 
@@ -50,12 +59,13 @@ plugins:
   entries:
     custom-footer:
       settings:
+        mode: command
         command: [/usr/bin/git, status, --short, --branch]
         platforms: [telegram]
         timeout_seconds: 1.0
 ```
 
-- **`command`** (required for output): a list of strings, starting with an absolute executable path followed by literal arguments. No shell expansion. A missing command is a no-op.
+- **`command`** (required in command mode): a list of strings, starting with an absolute executable path followed by literal arguments. No shell expansion. A missing command is a no-op.
 - **`platforms`** (optional): allowlist of platform names. Omit to allow any platform invoking the hook; `[]` matches none.
 - **`timeout_seconds`** (optional): defaults to `1.0`; must be greater than zero and at most `5`.
 
@@ -67,7 +77,7 @@ This is not a sandbox. The command runs with the Hermes user's permissions, and 
 
 ## Hermes API compatibility
 
-Install this plugin directly from Git; it is not listed in the official Hermes plugin catalog. It uses internal Hermes APIs to resolve the session's working directory and check its effective terminal backend. It skips the footer on non-local backends such as SSH and Docker rather than running the configured command against a similarly named path on the Hermes host.
+Install this plugin directly from Git; it is not listed in the official Hermes plugin catalog. It uses internal Hermes APIs to resolve the session's working directory and check its effective terminal backend. In command mode it skips the footer on non-local backends such as SSH and Docker rather than running the configured command against a similarly named path on the Hermes host.
 
 The public `ctx.session_cwd()` API does not expose changes recorded by the terminal after `cd` or indicate whether the effective terminal backend is local. Both are needed to replace the internal APIs without changing the footer's behavior.
 

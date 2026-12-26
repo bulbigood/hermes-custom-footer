@@ -29,11 +29,25 @@ class FooterTest(unittest.TestCase):
         self.assertEqual(ctx.name, 'transform_llm_output')
         return ctx.callback
 
+    def test_session_id(self):
+        sid = '20260101_120000_abc123'
+        self.assertEqual(self.hook()('Answer', 'cli', sid), f'Answer\n\n{sid}')
+        callback = self.hook('print("ignored")', mode='session_id', platforms=['telegram'])
+        with patch.object(plugin, '_run') as run:
+            answer = callback('Answer', 'telegram', sid)
+            self.assertEqual(answer, f'Answer\n\n`{sid}`')
+            self.assertIsNone(callback(answer, 'telegram', sid))
+            self.assertIsNone(callback('Answer', 'cli', sid))
+            self.assertIsNone(callback('NO_REPLY', 'telegram', sid))
+            self.assertIsNone(callback('Answer', 'telegram', ''))
+            self.assertIsNone(self.hook(mode='unknown')('Answer', 'telegram', sid))
+            run.assert_not_called()
+
     def test_command_uses_session_cwd_and_literal_args(self):
         callback = self.hook(
             'import os,sys; print(os.getcwd()); print(sys.argv[1]); '
             'print(os.environ["CUSTOM_FOOTER_PLATFORM"]); print(repr(sys.stdin.read()))',
-            'space; $(literal)',
+            'space; $(literal)', mode='command',
         )
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp).resolve()
