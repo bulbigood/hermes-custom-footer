@@ -61,8 +61,30 @@ class FooterTest(unittest.TestCase):
                 self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
         self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
         self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
-        self.assertEqual(plugin._effort({'body': {'reasoning': {'enabled': False}}}), 'none')
-        self.assertEqual(plugin._effort({'_truncated': True}), '')
+        self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
+        self.assertEqual(plugin._effective_body({'_truncated': True}), {})
+
+    def test_effective_sdk_labels(self):
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        astra = 'gpt-6.3-astra'
+        disabled = {'effort': 'disabled'}
+        persistent = {'experimental': {'persistent': {'deadline': '24h'}}}
+        for provider, url, model, reasoning, extra, expected in (
+            ('openai-codex', '', astra, {'effort': 'medium'},
+             {'model': 'gpt-5.4', 'reasoning': {'effort': 'high'}}, 'gpt-5.4 (high)'),
+            ('openai', '', astra, {'effort': 'medium'}, {'reasoning': {}}, astra + ' (unknown)'),
+            ('openai-codex', '', astra, disabled, {}, astra + ' (persistent)'),
+            ('openai', 'https://api.openai.com/v1', astra, persistent, {}, astra + ' (persistent)'),
+            ('openai', '', astra, disabled, {}, astra + ' (disabled)'),
+            ('openai-codex', 'https://example.org', astra, disabled, {}, astra + ' (disabled)'),
+            ('openai-codex', '', 'other', disabled, {}, 'other (disabled)'),
+        ):
+            with self.subTest(provider=provider, url=url, expected=expected):
+                body = {'model': model, 'reasoning': reasoning, 'extra_body': extra}
+                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', provider=provider,
+                                             api_mode='codex_responses', base_url=url, request={'body': body})
+                self.assertIn('/' + expected + '\n', ctx.callback('A', 'cli', 's', turn_id='t'))
 
     def test_request_overrides_and_anthropic_effort(self):
         ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])

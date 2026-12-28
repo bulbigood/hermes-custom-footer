@@ -20,27 +20,44 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _effort(request):
+def _effective_body(request):
     body = request.get('body') if isinstance(request, dict) else None
-    if isinstance(body, dict):
-        for options in (body, body.get('extra_body')):
-            if not isinstance(options, dict):
-                continue
-            thinking = options.get('thinking')
-            if isinstance(thinking, dict) and thinking.get('type') == 'disabled':
-                return 'none'
-            output = options.get('output_config')
-            if isinstance(output, dict) and output.get('effort'):
-                return output['effort']
-            reasoning = options.get('reasoning')
-            if isinstance(reasoning, dict):
-                if reasoning.get('enabled') is False:
-                    return 'none'
-                if reasoning.get('effort'):
-                    return reasoning['effort']
-            if options.get('reasoning_effort'):
-                return options['reasoning_effort']
-    return ''
+    if not isinstance(body, dict):
+        return {}
+    # SDK extras replace entire top-level fields, including reasoning objects.
+    extra = body.get('extra_body')
+    return {**body, **extra} if isinstance(extra, dict) else body
+
+
+def _persistent(reasoning, provider, model, api_mode, base_url):
+    from agent.codex_headers import is_official_codex_base_url
+    from agent.reasoning_effort import route_supports_persistent_reasoning
+
+    if not route_supports_persistent_reasoning(provider, model, api_mode, base_url):
+        return False
+    oauth = is_official_codex_base_url(base_url) if base_url else provider == 'openai-codex'
+    if oauth:
+        return reasoning.get('effort') == 'disabled'
+    experimental = reasoning.get('experimental')
+    return isinstance(experimental, dict) and isinstance(experimental.get('persistent'), dict)
+
+
+def _effort(body, provider, model, api_mode, base_url):
+    thinking = body.get('thinking')
+    if isinstance(thinking, dict) and thinking.get('type') == 'disabled':
+        return 'none'
+    output = body.get('output_config')
+    if isinstance(output, dict) and output.get('effort'):
+        return output['effort']
+    reasoning = body.get('reasoning')
+    if isinstance(reasoning, dict):
+        if reasoning.get('enabled') is False:
+            return 'none'
+        if _persistent(reasoning, provider, model, api_mode, base_url):
+            return 'persistent'
+        if reasoning.get('effort'):
+            return reasoning['effort']
+    return body.get('reasoning_effort', '')
 
 
 def _label(value):
@@ -93,9 +110,10 @@ def register(ctx):
         if not turn_id:
             return
         key = (session_id, turn_id)
-        body = request.get('body') if isinstance(request, dict) else None
-        wire_model = _label(body.get('model')).strip() if isinstance(body, dict) else ''
-        labels = (wire_model or _label(model), _label(provider), _label(_effort(request)))
+        body = _effective_body(request)
+        wire_model = _label(body.get('model')).strip() or _label(model)
+        effort = _effort(body, provider, wire_model, _kwargs.get('api_mode'), _kwargs.get('base_url'))
+        labels = (wire_model, _label(provider), _label(effort))
         with lock:
             turns[key] = labels  # retries and fallback models replace earlier requests
             turns.move_to_end(key)
