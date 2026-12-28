@@ -64,7 +64,20 @@ class FooterTest(unittest.TestCase):
         self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
         self.assertEqual(plugin._effective_body({'_truncated': True}), {})
 
+    def test_without_persistent_helper(self):
+        from types import ModuleType
+
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        with patch.dict(sys.modules, {'agent.reasoning_effort': ModuleType('agent.reasoning_effort')}):
+            ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default', provider='openai-codex',
+                                         request={'body': {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}})
+            self.assertEqual(ctx.callback('Answer', 'telegram', 's', model='default', turn_id='t'),
+                             'Answer\n\nModel: codex/gpt-5.4 (medium)\nSession: `s`')
+
     def test_effective_sdk_labels(self):
+        from agent import reasoning_effort
+        has_persistent = hasattr(reasoning_effort, 'route_supports_persistent_reasoning')
         ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
         plugin.register(ctx)
         astra = 'gpt-6.3-astra'
@@ -81,6 +94,8 @@ class FooterTest(unittest.TestCase):
             ('openai-codex', '', 'other', disabled, {}, 'other (disabled)'),
         ):
             with self.subTest(provider=provider, url=url, expected=expected):
+                if not has_persistent and expected.endswith(' (persistent)'):
+                    expected = astra + (' (disabled)' if reasoning == disabled else ' (unknown)')
                 body = {'model': model, 'reasoning': reasoning, 'extra_body': extra}
                 ctx.hooks['pre_api_request'](session_id='s', turn_id='t', provider=provider,
                                              api_mode='codex_responses', base_url=url, request={'body': body})

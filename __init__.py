@@ -30,8 +30,11 @@ def _effective_body(request):
 
 
 def _persistent(reasoning, provider, model, api_mode, base_url):
-    from agent.codex_headers import is_official_codex_base_url
-    from agent.reasoning_effort import route_supports_persistent_reasoning
+    try:
+        from agent.codex_headers import is_official_codex_base_url
+        from agent.reasoning_effort import route_supports_persistent_reasoning
+    except ImportError:  # Older Hermes releases only expose ordinary effort.
+        return False
 
     if not route_supports_persistent_reasoning(provider, model, api_mode, base_url):
         return False
