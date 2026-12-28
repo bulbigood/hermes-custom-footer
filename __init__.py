@@ -6,6 +6,8 @@ import selectors
 import signal
 import subprocess
 import time
+from collections import OrderedDict
+from threading import Lock
 from pathlib import Path
 
 from agent.runtime_cwd import resolve_agent_cwd, scope_terminal_cwd, scoped_session_cwd
@@ -18,10 +20,33 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _run(command, cwd, platform, session_id, timeout):
+def _effort(request):
+    body = request.get('body') if isinstance(request, dict) else None
+    if isinstance(body, dict):
+        for options in (body, body.get('extra_body')):
+            if not isinstance(options, dict):
+                continue
+            reasoning = options.get('reasoning')
+            if isinstance(reasoning, dict):
+                if reasoning.get('enabled') is False:
+                    return 'none'
+                if reasoning.get('effort'):
+                    return reasoning['effort']
+            if options.get('reasoning_effort'):
+                return options['reasoning_effort']
+    return ''
+
+
+def _label(value):
+    return value if isinstance(value, str) and value.isprintable() and '`' not in value else ''
+
+
+def _run(command, cwd, platform, session_id, timeout, model, provider, effort):
     # No inherited gateway secrets or assistant text.
     env = {'PATH': os.defpath, 'LANG': 'C.UTF-8',
-           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or ''}
+           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or '',
+           'CUSTOM_FOOTER_MODEL': _label(model), 'CUSTOM_FOOTER_PROVIDER': _label(provider),
+           'CUSTOM_FOOTER_REASONING_EFFORT': _label(effort)}
     with subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
@@ -54,7 +79,23 @@ def _run(command, cwd, platform, session_id, timeout):
 
 
 def register(ctx):
-    def append_footer(response_text: str, platform: str = '', session_id: str = '', **_kwargs) -> str | None:
+    # Transforms can run on a different worker. Keep only labels, never request bodies.
+    turns = OrderedDict()
+    lock = Lock()
+
+    def remember_request(session_id='', turn_id='', model='', provider='', request=None, **_kwargs):
+        if not turn_id:
+            return
+        key = (session_id, turn_id)
+        labels = (_label(model), _label(provider), _label(_effort(request)))
+        with lock:
+            turns[key] = labels  # retries and fallback models replace earlier requests
+            turns.move_to_end(key)
+            if len(turns) > 512:  # cancelled turns may never reach the transform
+                turns.popitem(last=False)
+
+    def append_footer(response_text: str, platform: str = '', session_id: str = '',
+                      model='', turn_id='', **_kwargs) -> str | None:
         # Leave silence markers intact so Hermes can decide whether to deliver them.
         if not response_text.strip() or is_intentional_silence_response(response_text):
             return None
@@ -83,7 +124,9 @@ def register(ctx):
             recorded = get_session_cwd(key) if key else None
             declared = recorded or scoped_session_cwd() or scope_terminal_cwd()
             cwd = Path(declared).expanduser().absolute() if declared else resolve_agent_cwd()
-            footer = _run(command, cwd, platform, session_id, timeout)
+            with lock:
+                used, provider, effort = turns.get((session_id, turn_id), ('', '', ''))
+            footer = _run(command, cwd, platform, session_id, timeout, used or model, provider, effort)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             _LOG.warning('custom-footer: command skipped (%s)', type(exc).__name__)
             return None
@@ -92,4 +135,5 @@ def register(ctx):
             return None
         return f'{answer}\n\n{footer}'
 
+    ctx.register_hook('pre_api_request', remember_request)
     ctx.register_hook('transform_llm_output', append_footer)

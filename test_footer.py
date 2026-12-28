@@ -14,12 +14,14 @@ class FooterTest(unittest.TestCase):
     class Context:
         def __init__(self, **settings):
             self.settings = settings
+            self.hooks = {}
 
         def get_config(self, key, default=None):
             return self.settings.get(key, default)
 
         def register_hook(self, name, callback):
             self.name, self.callback = name, callback
+            self.hooks[name] = callback
 
     def hook(self, code=None, *args, **settings):
         if code is not None:
@@ -39,6 +41,28 @@ class FooterTest(unittest.TestCase):
         self.assertIsNone(callback(answer, 'telegram', sid))
         self.assertIsNone(callback('Answer', 'telegram', ''))
         self.assertIsNone(self.hook()('Answer', 'telegram', sid))
+
+    def test_model_and_effort_per_turn(self):
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        remember = ctx.hooks['pre_api_request']
+        finish = ctx.hooks['transform_llm_output']
+        remember(session_id='s', turn_id='a', provider='other', model='first',
+                 request={'body': {'reasoning_effort': 'low'}})
+        remember(session_id='s', turn_id='a', provider='openai-codex', model='gpt-6.3-astra',
+                 request={'body': {'reasoning': {'effort': 'medium'}}})
+        remember(session_id='s', turn_id='b', provider='p', model='p/m',
+                 request={'body': {'extra_body': {'reasoning_effort': 'high'}}})
+        for platform in ('telegram', 'cli', 'local', 'desktop', 'discord'):
+            with self.subTest(platform=platform):
+                sid = '`s`' if platform == 'telegram' else 's'
+                answer = finish('Answer', platform, 's', turn_id='a')
+                self.assertEqual(answer, f'Answer\n\nModel: codex/gpt-6.3-astra (medium)\nSession: {sid}')
+                self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
+        self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
+        self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
+        self.assertEqual(plugin._effort({'body': {'reasoning': {'enabled': False}}}), 'none')
+        self.assertEqual(plugin._effort({'_truncated': True}), '')
 
     def test_any_command_receives_transcript_id_not_routing_key(self):
         callback = self.hook('import os; print(os.environ["CUSTOM_FOOTER_SESSION_ID"])')
