@@ -14,12 +14,14 @@ class FooterTest(unittest.TestCase):
     class Context:
         def __init__(self, **settings):
             self.settings = settings
+            self.hooks = {}
 
         def get_config(self, key, default=None):
             return self.settings.get(key, default)
 
         def register_hook(self, name, callback):
             self.name, self.callback = name, callback
+            self.hooks[name] = callback
 
     def hook(self, code=None, *args, **settings):
         if code is not None:
@@ -39,6 +41,82 @@ class FooterTest(unittest.TestCase):
         self.assertIsNone(callback(answer, 'telegram', sid))
         self.assertIsNone(callback('Answer', 'telegram', ''))
         self.assertIsNone(self.hook()('Answer', 'telegram', sid))
+
+    def test_model_and_effort_per_turn(self):
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        remember = ctx.hooks['pre_api_request']
+        finish = ctx.hooks['transform_llm_output']
+        remember(session_id='s', turn_id='a', provider='other', model='first',
+                 request={'body': {'reasoning_effort': 'low'}})
+        remember(session_id='s', turn_id='a', provider='openai-codex', model='gpt-6.3-astra',
+                 request={'body': {'reasoning': {'effort': 'medium'}}})
+        remember(session_id='s', turn_id='b', provider='p', model='p/m',
+                 request={'body': {'extra_body': {'reasoning_effort': 'high'}}})
+        for platform in ('telegram', 'cli', 'local', 'desktop', 'discord'):
+            with self.subTest(platform=platform):
+                sid = '`s`' if platform == 'telegram' else 's'
+                answer = finish('Answer', platform, 's', turn_id='a')
+                self.assertEqual(answer, f'Answer\n\nModel: openai-codex/gpt-6.3-astra (medium)\nSession: {sid}')
+                self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
+        self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
+        self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
+        self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
+        self.assertEqual(plugin._effective_body({'_truncated': True}), {})
+
+    def test_without_persistent_helper(self):
+        from types import ModuleType
+
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        with patch.dict(sys.modules, {'agent.reasoning_effort': ModuleType('agent.reasoning_effort')}):
+            ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default', provider='openai-codex',
+                                         request={'body': {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}})
+            self.assertEqual(ctx.callback('Answer', 'telegram', 's', model='default', turn_id='t'),
+                             'Answer\n\nModel: openai-codex/gpt-5.4 (medium)\nSession: `s`')
+
+    def test_effective_sdk_labels(self):
+        from agent import reasoning_effort
+        has_persistent = hasattr(reasoning_effort, 'route_supports_persistent_reasoning')
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        astra = 'gpt-6.3-astra'
+        disabled = {'effort': 'disabled'}
+        persistent = {'experimental': {'persistent': {'deadline': '24h'}}}
+        for provider, url, model, reasoning, extra, expected in (
+            ('openai-codex', '', astra, {'effort': 'medium'},
+             {'model': 'gpt-5.4', 'reasoning': {'effort': 'high'}}, 'gpt-5.4 (high)'),
+            ('openai', '', astra, {'effort': 'medium'}, {'reasoning': {}}, astra + ' (unknown)'),
+            ('openai-codex', '', astra, disabled, {}, astra + ' (persistent)'),
+            ('openai', 'https://api.openai.com/v1', astra, persistent, {}, astra + ' (persistent)'),
+            ('openai', '', astra, disabled, {}, astra + ' (disabled)'),
+            ('openai-codex', 'https://example.org', astra, disabled, {}, astra + ' (disabled)'),
+            ('openai-codex', '', 'other', disabled, {}, 'other (disabled)'),
+        ):
+            with self.subTest(provider=provider, url=url, expected=expected):
+                if not has_persistent and expected.endswith(' (persistent)'):
+                    expected = astra + (' (disabled)' if reasoning == disabled else ' (unknown)')
+                body = {'model': model, 'reasoning': reasoning, 'extra_body': extra}
+                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', provider=provider,
+                                             api_mode='codex_responses', base_url=url, request={'body': body})
+                self.assertIn('/' + expected + '\n', ctx.callback('A', 'cli', 's', turn_id='t'))
+
+    def test_request_overrides_and_anthropic_effort(self):
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        for provider, body, expected in (
+            ('openai-codex', {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}, 'openai-codex/gpt-5.4 (medium)'),
+            ('anthropic', {'output_config': {'effort': 'medium'}}, 'anthropic/default (medium)'),
+            ('anthropic', {'thinking': {'type': 'disabled'}}, 'anthropic/default (none)'),
+            ('anthropic', {'thinking': {'budget_tokens': 1024}}, 'anthropic/default (unknown)'),
+            ('p', None, 'p/default (unknown)'),
+            ('p', {'model': 'bad\nlabel'}, 'p/default (unknown)'),
+        ):
+            with self.subTest(body=body):
+                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default',
+                                             provider=provider, request={'body': body})
+                answer = ctx.callback('Answer', 'cli', 's', turn_id='t')
+                self.assertEqual(answer, f'Answer\n\nModel: {expected}\nSession: s')
 
     def test_any_command_receives_transcript_id_not_routing_key(self):
         callback = self.hook('import os; print(os.environ["CUSTOM_FOOTER_SESSION_ID"])')

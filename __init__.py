@@ -6,6 +6,8 @@ import selectors
 import signal
 import subprocess
 import time
+from collections import OrderedDict
+from threading import Lock
 from pathlib import Path
 
 from agent.runtime_cwd import resolve_agent_cwd, scope_terminal_cwd, scoped_session_cwd
@@ -18,10 +20,59 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _run(command, cwd, platform, session_id, timeout):
+def _effective_body(request):
+    body = request.get('body') if isinstance(request, dict) else None
+    if not isinstance(body, dict):
+        return {}
+    # SDK extras replace entire top-level fields, including reasoning objects.
+    extra = body.get('extra_body')
+    return {**body, **extra} if isinstance(extra, dict) else body
+
+
+def _persistent(reasoning, provider, model, api_mode, base_url):
+    try:
+        from agent.codex_headers import is_official_codex_base_url
+        from agent.reasoning_effort import route_supports_persistent_reasoning
+    except ImportError:  # Older Hermes releases only expose ordinary effort.
+        return False
+
+    if not route_supports_persistent_reasoning(provider, model, api_mode, base_url):
+        return False
+    oauth = is_official_codex_base_url(base_url) if base_url else provider == 'openai-codex'
+    if oauth:
+        return reasoning.get('effort') == 'disabled'
+    experimental = reasoning.get('experimental')
+    return isinstance(experimental, dict) and isinstance(experimental.get('persistent'), dict)
+
+
+def _effort(body, provider, model, api_mode, base_url):
+    thinking = body.get('thinking')
+    if isinstance(thinking, dict) and thinking.get('type') == 'disabled':
+        return 'none'
+    output = body.get('output_config')
+    if isinstance(output, dict) and output.get('effort'):
+        return output['effort']
+    reasoning = body.get('reasoning')
+    if isinstance(reasoning, dict):
+        if reasoning.get('enabled') is False:
+            return 'none'
+        if _persistent(reasoning, provider, model, api_mode, base_url):
+            return 'persistent'
+        if reasoning.get('effort'):
+            return reasoning['effort']
+    return body.get('reasoning_effort', '')
+
+
+def _label(value):
+    return value if isinstance(value, str) and value.isprintable() and '`' not in value else ''
+
+
+def _run(command, cwd, platform, session_id, timeout, model, provider, effort):
     # No inherited gateway secrets or assistant text.
     env = {'PATH': os.defpath, 'LANG': 'C.UTF-8',
-           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or ''}
+           'CUSTOM_FOOTER_PLATFORM': platform, 'CUSTOM_FOOTER_SESSION_ID': session_id or '',
+           'CUSTOM_FOOTER_MODEL': _label(model), 'CUSTOM_FOOTER_PROVIDER': _label(provider),
+           'CUSTOM_FOOTER_REASONING_EFFORT': _label(effort)}
     with subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
@@ -54,7 +105,26 @@ def _run(command, cwd, platform, session_id, timeout):
 
 
 def register(ctx):
-    def append_footer(response_text: str, platform: str = '', session_id: str = '', **_kwargs) -> str | None:
+    # Transforms can run on a different worker. Keep only labels, never request bodies.
+    turns = OrderedDict()
+    lock = Lock()
+
+    def remember_request(session_id='', turn_id='', model='', provider='', request=None, **_kwargs):
+        if not turn_id:
+            return
+        key = (session_id, turn_id)
+        body = _effective_body(request)
+        wire_model = _label(body.get('model')).strip() or _label(model)
+        effort = _effort(body, provider, wire_model, _kwargs.get('api_mode'), _kwargs.get('base_url'))
+        labels = (wire_model, _label(provider), _label(effort))
+        with lock:
+            turns[key] = labels  # retries and fallback models replace earlier requests
+            turns.move_to_end(key)
+            if len(turns) > 512:  # cancelled turns may never reach the transform
+                turns.popitem(last=False)
+
+    def append_footer(response_text: str, platform: str = '', session_id: str = '',
+                      model='', turn_id='', **_kwargs) -> str | None:
         # Leave silence markers intact so Hermes can decide whether to deliver them.
         if not response_text.strip() or is_intentional_silence_response(response_text):
             return None
@@ -83,7 +153,9 @@ def register(ctx):
             recorded = get_session_cwd(key) if key else None
             declared = recorded or scoped_session_cwd() or scope_terminal_cwd()
             cwd = Path(declared).expanduser().absolute() if declared else resolve_agent_cwd()
-            footer = _run(command, cwd, platform, session_id, timeout)
+            with lock:
+                used, provider, effort = turns.get((session_id, turn_id), ('', '', ''))
+            footer = _run(command, cwd, platform, session_id, timeout, used or model, provider, effort)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             _LOG.warning('custom-footer: command skipped (%s)', type(exc).__name__)
             return None
@@ -92,4 +164,5 @@ def register(ctx):
             return None
         return f'{answer}\n\n{footer}'
 
+    ctx.register_hook('pre_api_request', remember_request)
     ctx.register_hook('transform_llm_output', append_footer)
