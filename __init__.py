@@ -20,8 +20,7 @@ _LOG = logging.getLogger(__name__)
 _MAX_OUTPUT = 16 * 1024
 
 
-def _effective_body(request):
-    body = request.get('body') if isinstance(request, dict) else None
+def _effective_body(body):
     if not isinstance(body, dict):
         return {}
     # SDK extras replace entire top-level fields, including reasoning objects.
@@ -164,5 +163,14 @@ def register(ctx):
             return None
         return f'{answer}\n\n{footer}'
 
-    ctx.register_hook('pre_api_request', remember_request)
+    def observe_execution(next_call, **context):
+        # Observer hook payloads may be truncated. Read only the request labels
+        # here; never catch provider exceptions or change/retry the call.
+        try:
+            remember_request(**context)
+        except Exception:
+            _LOG.warning('custom-footer: request labels unavailable')
+        return next_call()
+
+    ctx.register_middleware('llm_execution', observe_execution)
     ctx.register_hook('transform_llm_output', append_footer)
