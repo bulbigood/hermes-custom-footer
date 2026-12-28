@@ -19,6 +19,12 @@ class FooterTest(unittest.TestCase):
         def get_config(self, key, default=None):
             return self.settings.get(key, default)
 
+        def register_middleware(self, name, callback):
+            self.middleware = {name: callback}
+
+        def observe(self, **context):
+            return self.middleware['llm_execution'](next_call=lambda: None, **context)
+
         def register_hook(self, name, callback):
             self.name, self.callback = name, callback
             self.hooks[name] = callback
@@ -45,14 +51,14 @@ class FooterTest(unittest.TestCase):
     def test_model_and_effort_per_turn(self):
         ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
         plugin.register(ctx)
-        remember = ctx.hooks['pre_api_request']
+        remember = ctx.observe
         finish = ctx.hooks['transform_llm_output']
         remember(session_id='s', turn_id='a', provider='other', model='first',
-                 request={'body': {'reasoning_effort': 'low'}})
+                 request={'reasoning_effort': 'low'})
         remember(session_id='s', turn_id='a', provider='openai-codex', model='gpt-6.3-astra',
-                 request={'body': {'reasoning': {'effort': 'medium'}}})
+                 request={'reasoning': {'effort': 'medium'}})
         remember(session_id='s', turn_id='b', provider='p', model='p/m',
-                 request={'body': {'extra_body': {'reasoning_effort': 'high'}}})
+                 request={'extra_body': {'reasoning_effort': 'high'}})
         for platform in ('telegram', 'cli', 'local', 'desktop', 'discord'):
             with self.subTest(platform=platform):
                 sid = '`s`' if platform == 'telegram' else 's'
@@ -62,7 +68,31 @@ class FooterTest(unittest.TestCase):
         self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
         self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
         self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
-        self.assertEqual(plugin._effective_body({'_truncated': True}), {})
+        self.assertEqual(plugin._effective_body(None), {})
+
+    def test_large_request_keeps_labels_and_calls_provider_once(self):
+        from agent.api_request_hooks import ApiRequestHooksMixin
+        from unittest.mock import Mock
+
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        observe = ctx.middleware['llm_execution']
+        request = {'input': [{'role': 'user', 'content': 'x' * 1200}] * 50,
+                   'model': 'gpt-6.3-astra', 'reasoning': {'effort': 'medium'}}
+        with patch.dict('os.environ', HERMES_PLUGIN_PAYLOAD_MAX_CHARS='50000'):
+            preview = ApiRequestHooksMixin()._api_request_payload_for_hook(request)
+        self.assertTrue(preview['_truncated'])
+        call = Mock(return_value=object())
+        context = dict(session_id='s', turn_id='t', provider='openai-codex', request=request)
+        result = observe(next_call=call, **context)
+        call.assert_called_once_with()
+        self.assertIs(result, call.return_value)
+        self.assertEqual(ctx.callback('Answer', 'telegram', 's', turn_id='t'),
+                         'Answer\n\nModel: openai-codex/gpt-6.3-astra (medium)\nSession: `s`')
+        failure = Mock(side_effect=RuntimeError('provider failed'))
+        with self.assertRaisesRegex(RuntimeError, 'provider failed'):
+            observe(next_call=failure, **context)
+        failure.assert_called_once_with()
 
     def test_without_persistent_helper(self):
         from types import ModuleType
@@ -70,8 +100,8 @@ class FooterTest(unittest.TestCase):
         ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
         plugin.register(ctx)
         with patch.dict(sys.modules, {'agent.reasoning_effort': ModuleType('agent.reasoning_effort')}):
-            ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default', provider='openai-codex',
-                                         request={'body': {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}})
+            ctx.observe(session_id='s', turn_id='t', model='default', provider='openai-codex',
+                                         request={'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}})
             self.assertEqual(ctx.callback('Answer', 'telegram', 's', model='default', turn_id='t'),
                              'Answer\n\nModel: openai-codex/gpt-5.4 (medium)\nSession: `s`')
 
@@ -97,8 +127,8 @@ class FooterTest(unittest.TestCase):
                 if not has_persistent and expected.endswith(' (persistent)'):
                     expected = astra + (' (disabled)' if reasoning == disabled else ' (unknown)')
                 body = {'model': model, 'reasoning': reasoning, 'extra_body': extra}
-                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', provider=provider,
-                                             api_mode='codex_responses', base_url=url, request={'body': body})
+                ctx.observe(session_id='s', turn_id='t', provider=provider,
+                                             api_mode='codex_responses', base_url=url, request=body)
                 self.assertIn('/' + expected + '\n', ctx.callback('A', 'cli', 's', turn_id='t'))
 
     def test_request_overrides_and_anthropic_effort(self):
@@ -113,8 +143,8 @@ class FooterTest(unittest.TestCase):
             ('p', {'model': 'bad\nlabel'}, 'p/default (unknown)'),
         ):
             with self.subTest(body=body):
-                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default',
-                                             provider=provider, request={'body': body})
+                ctx.observe(session_id='s', turn_id='t', model='default',
+                                             provider=provider, request=body)
                 answer = ctx.callback('Answer', 'cli', 's', turn_id='t')
                 self.assertEqual(answer, f'Answer\n\nModel: {expected}\nSession: s')
 

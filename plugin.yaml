@@ -2,6 +2,7 @@ name: custom-footer
 version: '2.0.0'
 requires_hermes: '>=0.21.5'
 description: Append output from a configured local command to final agent replies.
+provides_middleware:
+  - llm_execution
 provides_hooks:
-  - pre_api_request
   - transform_llm_output
