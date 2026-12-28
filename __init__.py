@@ -26,6 +26,12 @@ def _effort(request):
         for options in (body, body.get('extra_body')):
             if not isinstance(options, dict):
                 continue
+            thinking = options.get('thinking')
+            if isinstance(thinking, dict) and thinking.get('type') == 'disabled':
+                return 'none'
+            output = options.get('output_config')
+            if isinstance(output, dict) and output.get('effort'):
+                return output['effort']
             reasoning = options.get('reasoning')
             if isinstance(reasoning, dict):
                 if reasoning.get('enabled') is False:
@@ -87,7 +93,9 @@ def register(ctx):
         if not turn_id:
             return
         key = (session_id, turn_id)
-        labels = (_label(model), _label(provider), _label(_effort(request)))
+        body = request.get('body') if isinstance(request, dict) else None
+        wire_model = _label(body.get('model')).strip() if isinstance(body, dict) else ''
+        labels = (wire_model or _label(model), _label(provider), _label(_effort(request)))
         with lock:
             turns[key] = labels  # retries and fallback models replace earlier requests
             turns.move_to_end(key)

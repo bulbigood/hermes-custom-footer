@@ -64,6 +64,23 @@ class FooterTest(unittest.TestCase):
         self.assertEqual(plugin._effort({'body': {'reasoning': {'enabled': False}}}), 'none')
         self.assertEqual(plugin._effort({'_truncated': True}), '')
 
+    def test_request_overrides_and_anthropic_effort(self):
+        ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
+        plugin.register(ctx)
+        for provider, body, expected in (
+            ('openai-codex', {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}, 'codex/gpt-5.4 (medium)'),
+            ('anthropic', {'output_config': {'effort': 'medium'}}, 'anthropic/default (medium)'),
+            ('anthropic', {'thinking': {'type': 'disabled'}}, 'anthropic/default (none)'),
+            ('anthropic', {'thinking': {'budget_tokens': 1024}}, 'anthropic/default (unknown)'),
+            ('p', None, 'p/default (unknown)'),
+            ('p', {'model': 'bad\nlabel'}, 'p/default (unknown)'),
+        ):
+            with self.subTest(body=body):
+                ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default',
+                                             provider=provider, request={'body': body})
+                answer = ctx.callback('Answer', 'cli', 's', turn_id='t')
+                self.assertEqual(answer, f'Answer\n\nModel: {expected}\nSession: s')
+
     def test_any_command_receives_transcript_id_not_routing_key(self):
         callback = self.hook('import os; print(os.environ["CUSTOM_FOOTER_SESSION_ID"])')
         with patch.object(plugin, 'get_current_session_key', return_value='routing-key'):
