@@ -57,7 +57,7 @@ class FooterTest(unittest.TestCase):
             with self.subTest(platform=platform):
                 sid = '`s`' if platform == 'telegram' else 's'
                 answer = finish('Answer', platform, 's', turn_id='a')
-                self.assertEqual(answer, f'Answer\n\nModel: codex/gpt-6.3-astra (medium)\nSession: {sid}')
+                self.assertEqual(answer, f'Answer\n\nModel: openai-codex/gpt-6.3-astra (medium)\nSession: {sid}')
                 self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
         self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
         self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
@@ -73,7 +73,7 @@ class FooterTest(unittest.TestCase):
             ctx.hooks['pre_api_request'](session_id='s', turn_id='t', model='default', provider='openai-codex',
                                          request={'body': {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}})
             self.assertEqual(ctx.callback('Answer', 'telegram', 's', model='default', turn_id='t'),
-                             'Answer\n\nModel: codex/gpt-5.4 (medium)\nSession: `s`')
+                             'Answer\n\nModel: openai-codex/gpt-5.4 (medium)\nSession: `s`')
 
     def test_effective_sdk_labels(self):
         from agent import reasoning_effort
@@ -105,7 +105,7 @@ class FooterTest(unittest.TestCase):
         ctx = self.Context(command=[sys.executable, str(Path(__file__).with_name('session_footer.py'))])
         plugin.register(ctx)
         for provider, body, expected in (
-            ('openai-codex', {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}, 'codex/gpt-5.4 (medium)'),
+            ('openai-codex', {'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}}, 'openai-codex/gpt-5.4 (medium)'),
             ('anthropic', {'output_config': {'effort': 'medium'}}, 'anthropic/default (medium)'),
             ('anthropic', {'thinking': {'type': 'disabled'}}, 'anthropic/default (none)'),
             ('anthropic', {'thinking': {'budget_tokens': 1024}}, 'anthropic/default (unknown)'),

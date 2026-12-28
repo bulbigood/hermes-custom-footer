@@ -9,9 +9,6 @@ if __name__ == '__main__':
         model = os.environ.get('CUSTOM_FOOTER_MODEL', '')
         if model:
             provider = os.environ.get('CUSTOM_FOOTER_PROVIDER', '')
-            if provider == 'openai-codex':
-                model = model.removeprefix('openai-codex/')
-                provider = 'codex'
             if provider and not model.startswith(provider + '/'):
                 model = f'{provider}/{model}'
             effort = os.environ.get('CUSTOM_FOOTER_REASONING_EFFORT') or 'unknown'
