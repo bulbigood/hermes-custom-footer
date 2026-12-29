@@ -65,7 +65,8 @@ class FooterTest(unittest.TestCase):
                 answer = finish('Answer', platform, 's', turn_id='a')
                 self.assertEqual(answer, f'Answer\n\n::: Session info :::\nopenai-codex/gpt-6.3-astra (medium)\n{sid}')
                 self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
-        self.assertIn('p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
+        self.assertEqual(finish('Answer', 'cli', 's', turn_id='b'),
+                         'Answer\n\n::: Session info :::\np/m (high)\ns')
         self.assertIn('m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
         self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
         self.assertEqual(plugin._effective_body(None), {})
