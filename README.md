@@ -4,6 +4,14 @@ Append a trusted local command's stdout to the final assistant reply. The exampl
 
 ## Example: Telegram
 
+### Default session footer
+
+This is how the [example configuration](config.example.yaml) looks in Telegram:
+
+![Telegram reply with a Session info footer showing the provider, model, reasoning effort, and session ID](docs/images/telegram-session-footer.jpg)
+
+### Git footer
+
 With the bundled Git footer, you can tell at a glance:
 
 - **When the agent is done:** the footer appears only on the final reply, not on progress updates.
