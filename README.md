@@ -1,92 +1,147 @@
 # Hermes Custom Footer
 
-Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print `::: Session info :::`, `provider/model (effort)` and the session ID on separate lines on every enabled platform (only the ID is inline code on Telegram). Without a model, only the heading and ID appear. An invalid or missing ID suppresses the footer. The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
+See which model answered, copy the session ID, or check the current Git branch without asking Hermes for another update. The plugin appends the output of a local command to final replies only, never to progress updates or notifications.
 
-## Example: Telegram
+Here's the bundled [session footer](session_footer.py) in Telegram.
 
-### Default session footer
+![Telegram reply showing the provider, model, reasoning effort and session ID under Session info](docs/images/telegram-session-footer.jpg)
 
-This is how the [example configuration](config.example.yaml) looks in Telegram:
+You can also use the [Git footer](#git-footer) or [your own command](#custom-command). No changes to Hermes or its messaging adapters are needed.
 
-![Telegram reply with a Session info footer showing the provider, model, reasoning effort, and session ID](docs/images/telegram-session-footer.jpg)
+## Quick start
 
-### Git footer
+You need Linux, Hermes Agent **0.21.5 or later**, and the **local** terminal backend. The session footer uses Python 3. Windows and remote backends such as SSH and Docker aren't supported.
 
-With the bundled Git footer, you can tell at a glance:
-
-- **When the agent is done:** the footer appears only on the final reply, not on progress updates.
-- **Where the agent is working:** the footer shows the session's current working directory.
-- **What Git sees:** the footer shows the current branch and whether the working tree is clean or has uncommitted changes.
-
-For a detached checkout, the footer shows the first eight characters of the commit ID, e.g. `Branch: (detached) 4e259d70`. If locally known remote-tracking branches point directly to that commit, it adds one of them and counts any others: `Branch: (detached) 4e259d70 — origin/main (2 more)`. It prefers `origin/*`, then sorts by ref name within that preference. Symbolic aliases such as `origin/HEAD` do not count. The footer does not fetch or contact the remote to find a match.
-
-![Telegram reply with a footer showing the working directory, branch main, and a dirty working tree](docs/images/telegram-footer.jpg)
-
-## Install
-
-Requirements: Linux and Hermes Agent **0.21.5 or later** (release tag `v2026.9.24`). The bundled Git footer also requires Python 3.9+ and Git. Windows and remote terminal backends aren't supported by this plugin.
-
-Use Hermes's native installer. Replace `OWNER` with the repository owner's GitHub handle:
+### 1. Install the plugin
 
 ```sh
-hermes plugins install OWNER/hermes-custom-footer --no-enable
+hermes plugins install bulbigood/hermes-custom-footer --no-enable
 ```
 
-For a trusted local clone with a commit, you can instead install from the repository root:
+This installs the plugin from Git without enabling it. If `custom-footer` is already installed, inspect it and back up your configuration before replacing anything. For a named profile, use `hermes --profile NAME` instead of `hermes` throughout.
+
+### 2. Choose the session footer
+
+Installing the plugin alone adds nothing to replies. The recommended [example configuration](config.example.yaml) runs `session_footer.py`. To find the two absolute paths you need, run:
 
 ```sh
-hermes plugins install "file://$(pwd -P)" --no-enable
+command -v python3
+config=$(hermes config path)
+printf '%s\n' "${config%/*}/plugins/custom-footer/session_footer.py"
 ```
 
-Review the code and the command you plan to run before enabling the plugin. Do not force an install over an existing `custom-footer`; inspect the existing installation and back up your configuration before migrating it.
-
-## Configure
-
-For the session ID, merge [config.example.yaml](config.example.yaml) into the profile configuration using absolute paths and enable `custom-footer`. Missing IDs leave replies unchanged. All chat recipients can see these labels and the ID, so restrict `platforms` where needed.
-
-Alternatively, clone this repository and, from its root, run the optional helper to configure the bundled Git footer in the installed plugin:
-
-```sh
-./configure-git-footer.sh
-hermes plugins enable custom-footer
-```
-
-The helper overwrites only `command` and `timeout_seconds` for `custom-footer`. It finds the plugin using the active profile's config path. For a named profile, use `./configure-git-footer.sh --profile NAME` and pass `--profile NAME` to the Hermes commands as well. Start a fresh Hermes process, or restart the running gateway when convenient, to load the plugin.
-
-For a custom command, for example:
+In the file reported by `hermes config path`, merge the following settings into `plugins.entries`. Replace the two paths with the output above, in order. Don't overwrite other plugin entries.
 
 ```yaml
 plugins:
   entries:
     custom-footer:
       settings:
-        command: [/usr/bin/git, status, --short, --branch]
+        command:
+          - /absolute/path/to/python3
+          - /absolute/path/to/hermes-home/plugins/custom-footer/session_footer.py
+        timeout_seconds: 2.0
         platforms: [telegram]
-        timeout_seconds: 1.0
 ```
 
-- **`command`** (required for output): a list of strings, starting with an absolute executable path followed by literal arguments. No shell expansion. A missing command is a no-op.
-- **`platforms`** (optional): allowlist of platform names. Omit to allow any platform invoking the hook; `[]` matches none.
-- **`timeout_seconds`** (optional): defaults to `1.0`; must be greater than zero and at most `5`.
+This example limits the footer to Telegram. Remove `platforms` to use it on all platforms that run the hook, as in the bundled configuration.
 
-## Runtime behavior
+> [!WARNING]
+> Review the plugin and the command before enabling them. Commands run with your Hermes user's permissions, not in a sandbox. Everyone in the chat can see the footer, and Hermes saves it in session history. Never print secrets. Even session IDs, directory paths and branch names may be private.
 
-The command runs in the local terminal's last recorded working directory for the current session, so it follows `cd`. If the terminal has not recorded a directory, it uses the session's configured working directory or the normal Hermes fallback. The command gets empty stdin and a minimal environment (`PATH`, `LANG`, `CUSTOM_FOOTER_PLATFORM`, `CUSTOM_FOOTER_SESSION_ID` plus the labels below). Every configured command receives the agent transcript ID (empty if unavailable), not the routing key. It also receives `CUSTOM_FOOTER_MODEL`, `CUSTOM_FOOTER_PROVIDER` and `CUSTOM_FOOTER_REASONING_EFFORT`, not the reply text or request body. The plugin reads these labels from the last provider request via `llm_execution`, before any size limit on observer data can hide the effort. It passes the request through unchanged and stores only labels keyed by session and turn. If execution metadata is unavailable, the model comes from the final transform. The session footer prints `unknown` for missing effort rather than guessing from global defaults, and omits the model line if no model is available. Provider names are displayed as supplied by Hermes. Empty stdout, nonzero exit, invalid UTF-8, timeout or more than 16 KiB of output leaves the reply unchanged. Progress, notifications and individual messenger chunks are not processed. The footer is part of the final reply and **is saved in session history**.
+### 3. Enable and verify
 
-This is not a sandbox. The command runs with the Hermes user's permissions, and its stdout may be visible to chat recipients. Use trusted commands and scripts; do not print secrets. For the Git example, ahead/behind reflects the locally known upstream, not a live remote check.
+```sh
+hermes plugins enable custom-footer
+```
 
-## Hermes API compatibility
+Restart the gateway serving that profile, then send `Hi` in Telegram. Look for `::: Session info :::` below the final reply. On Telegram, only the ID is formatted as inline code. If you're using the CLI instead, remove the Telegram restriction and start a fresh Hermes process.
 
-Install this plugin directly from Git; it is not listed in the official Hermes plugin catalog. It uses internal Hermes APIs to resolve the session's working directory and check its effective terminal backend. It skips the footer on non-local backends such as SSH and Docker rather than running the configured command against a similarly named path on the Hermes host.
+## Git footer
 
-The public `ctx.session_cwd()` API does not expose changes recorded by the terminal after `cd` or indicate whether the effective terminal backend is local. Both are needed to replace the internal APIs without changing the footer's behavior.
+Use [git_footer.py](git_footer.py) instead of the session footer to see where Hermes is working. In a Git repository, it also shows the branch and flags uncommitted changes or commits ahead of the locally known upstream. Outside a repository, it shows just the directory.
 
-## Verify
+![Telegram reply showing the working directory, main branch and a dirty worktree](docs/images/telegram-footer.jpg)
+
+Requires Python 3.9+ and Git. After installing the plugin, run these commands from the root of a trusted clone of this repository:
+
+```sh
+./configure-git-footer.sh
+hermes plugins enable custom-footer
+```
+
+The [helper](configure-git-footer.sh) replaces only `command` and `timeout_seconds` in the installed plugin's settings. Any `platforms` restriction still applies. For a named profile, run `./configure-git-footer.sh --profile NAME` and `hermes --profile NAME plugins enable custom-footer`. Restart the gateway or start a fresh CLI process.
+
+<details>
+<summary>How Git status and detached HEAD are reported</summary>
+
+The script doesn't fetch. `Pushed: no` means the branch is ahead of its locally known upstream, not necessarily the live remote. Without an upstream, push status is unknown.
+
+For a detached HEAD, the footer shows the first eight characters of the commit ID, for example `Branch: (detached) 4e259d70`. If remote-tracking branches point directly to that commit, it shows one and counts the rest: `Branch: (detached) 4e259d70 — origin/main (2 more)`. It prefers `origin/*`, then sorts by ref name. Symbolic aliases such as `origin/HEAD` don't count.
+
+</details>
+
+## Custom command
+
+For a shorter Git footer, replace `command` under `plugins.entries.custom-footer.settings` with the following line. Adjust the executable path to match `command -v git`.
+
+```yaml
+command: [/usr/bin/git, status, --short, --branch]
+```
+
+Unlike the bundled Git footer, this lists changed filenames. Outside a Git repository, the command exits with an error and Hermes sends the reply without a footer.
+
+### Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `command` | A list of strings: an absolute executable path followed by literal arguments. No shell expansion. Omit it to disable output. |
+| `platforms` | Allowed platform names. Omit for all platforms; `[]` matches none. |
+| `timeout_seconds` | Maximum runtime in seconds, greater than zero and at most `5`. Defaults to `1.0`. |
+
+### What the command receives
+
+The command runs in the local terminal's last recorded directory for this session, so it follows `cd`. Otherwise it uses the configured session directory or Hermes's usual fallback. Standard input is empty. The plugin passes neither the reply nor the request body to the command.
+
+| Environment variable | Value |
+| --- | --- |
+| `CUSTOM_FOOTER_PLATFORM` | Platform name, such as `telegram` |
+| `CUSTOM_FOOTER_SESSION_ID` | Agent transcript ID, not the terminal routing key; empty if unavailable |
+| `CUSTOM_FOOTER_PROVIDER` | Provider name as supplied by Hermes |
+| `CUSTOM_FOOTER_MODEL` | Model used for the reply |
+| `CUSTOM_FOOTER_REASONING_EFFORT` | Reported reasoning effort, such as `medium` |
+| `PATH` | Python's `os.defpath`, not your interactive shell's search path |
+| `LANG` | `C.UTF-8` |
+
+Print up to **16 KiB** of UTF-8 text to standard output and exit successfully. The plugin skips empty output, invalid UTF-8, oversized output, timeouts and nonzero exits. It leaves intentionally silent replies alone and doesn't process individual message chunks.
+
+## Troubleshooting
+
+- **No footer at all?** Run `hermes plugins doctor custom-footer` in the same profile as the gateway. Check that the plugin is enabled, both paths in the session command exist, and `platforms` includes your chat. Restart the gateway after changes. On a non-local backend, Hermes skips the command rather than running it on the host.
+- **Only the session ID and heading appear?** Hermes didn't supply a model. Missing reasoning effort appears as `unknown`. A missing or invalid session ID suppresses the entire session footer.
+- **Your command works in a shell but not in Hermes?** Check the working directory, minimal environment and timeout above. Shell syntax such as pipes and `$HOME` isn't expanded.
+
+## Development
+
+From the root of a trusted clone with a commit, you can install the local version instead of the GitHub version:
+
+```sh
+hermes plugins install "file://$(pwd -P)" --no-enable
+```
+
+To validate the plugin and run the tests, use a Python environment with Hermes's dependencies and point `PYTHONPATH` at a Hermes source checkout:
 
 ```sh
 hermes plugins doctor . --ci
-# From the repository root, with a Hermes source checkout:
 PYTHONPATH=/absolute/path/to/hermes-agent python3 -m unittest -v
 ```
 
-Hermes Agent 0.21.5 is the first release that provides `agent.runtime_cwd.scoped_session_cwd`, which the plugin needs to pick the session's working directory.
+### Hermes API compatibility
+
+The plugin uses internal APIs because `ctx.session_cwd()` alone doesn't expose terminal directory changes or identify the effective backend. Hermes Agent 0.21.5 (`v2026.9.24`) introduced the required `agent.runtime_cwd.scoped_session_cwd`.
+
+The `llm_execution` middleware reads labels from the last provider request before observer payloads can be truncated. It stores only labels keyed by session and turn and passes the request through unchanged. If execution metadata is missing, the final output hook supplies the fallback model.
+
+## License
+
+[MIT](LICENSE)
