@@ -1,6 +1,6 @@
 # Hermes Custom Footer
 
-Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print `Model: provider/model (effort)` above `Session: <ID>` on every enabled platform (only the ID is inline code on Telegram). The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
+Append a trusted local command's stdout to the final assistant reply. The example configuration uses `session_footer.py` to print `::: Session info :::`, `provider/model (effort)` and the session ID on separate lines on every enabled platform (only the ID is inline code on Telegram). Without a model, only the heading and ID appear. An invalid or missing ID suppresses the footer. The bundled `git_footer.py` prints the session directory and a compact Git status. No Hermes core files or messenger adapters need to be modified.
 
 ## Example: Telegram
 

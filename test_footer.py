@@ -41,9 +41,9 @@ class FooterTest(unittest.TestCase):
         script = str(Path(__file__).resolve().with_name('session_footer.py'))
         callback = self.hook(command=[sys.executable, script])
         sid = '20260101_120000_abc123'
-        self.assertEqual(callback('Answer', 'cli', sid), f'Answer\n\nSession: {sid}')
+        self.assertEqual(callback('Answer', 'cli', sid), f'Answer\n\n::: Session info :::\n{sid}')
         answer = callback('Answer', 'telegram', sid)
-        self.assertEqual(answer, f'Answer\n\nSession: `{sid}`')
+        self.assertEqual(answer, f'Answer\n\n::: Session info :::\n`{sid}`')
         self.assertIsNone(callback(answer, 'telegram', sid))
         self.assertIsNone(callback('Answer', 'telegram', ''))
         self.assertIsNone(self.hook()('Answer', 'telegram', sid))
@@ -63,10 +63,10 @@ class FooterTest(unittest.TestCase):
             with self.subTest(platform=platform):
                 sid = '`s`' if platform == 'telegram' else 's'
                 answer = finish('Answer', platform, 's', turn_id='a')
-                self.assertEqual(answer, f'Answer\n\nModel: openai-codex/gpt-6.3-astra (medium)\nSession: {sid}')
+                self.assertEqual(answer, f'Answer\n\n::: Session info :::\nopenai-codex/gpt-6.3-astra (medium)\n{sid}')
                 self.assertIsNone(finish(answer, platform, 's', turn_id='a'))
-        self.assertIn('Model: p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
-        self.assertIn('Model: m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
+        self.assertIn('p/m (high)', finish('Answer', 'cli', 's', turn_id='b'))
+        self.assertIn('m (unknown)', finish('Answer', 'cli', 'other', model='m', turn_id='a'))
         self.assertEqual(plugin._effort({'reasoning': {'enabled': False}}, '', '', '', ''), 'none')
         self.assertEqual(plugin._effective_body(None), {})
 
@@ -88,7 +88,7 @@ class FooterTest(unittest.TestCase):
         call.assert_called_once_with()
         self.assertIs(result, call.return_value)
         self.assertEqual(ctx.callback('Answer', 'telegram', 's', turn_id='t'),
-                         'Answer\n\nModel: openai-codex/gpt-6.3-astra (medium)\nSession: `s`')
+                         'Answer\n\n::: Session info :::\nopenai-codex/gpt-6.3-astra (medium)\n`s`')
         failure = Mock(side_effect=RuntimeError('provider failed'))
         with self.assertRaisesRegex(RuntimeError, 'provider failed'):
             observe(next_call=failure, **context)
@@ -103,7 +103,7 @@ class FooterTest(unittest.TestCase):
             ctx.observe(session_id='s', turn_id='t', model='default', provider='openai-codex',
                                          request={'model': 'gpt-5.4', 'reasoning': {'effort': 'medium'}})
             self.assertEqual(ctx.callback('Answer', 'telegram', 's', model='default', turn_id='t'),
-                             'Answer\n\nModel: openai-codex/gpt-5.4 (medium)\nSession: `s`')
+                             'Answer\n\n::: Session info :::\nopenai-codex/gpt-5.4 (medium)\n`s`')
 
     def test_effective_sdk_labels(self):
         from agent import reasoning_effort
@@ -146,7 +146,7 @@ class FooterTest(unittest.TestCase):
                 ctx.observe(session_id='s', turn_id='t', model='default',
                                              provider=provider, request=body)
                 answer = ctx.callback('Answer', 'cli', 's', turn_id='t')
-                self.assertEqual(answer, f'Answer\n\nModel: {expected}\nSession: s')
+                self.assertEqual(answer, f'Answer\n\n::: Session info :::\n{expected}\ns')
 
     def test_any_command_receives_transcript_id_not_routing_key(self):
         callback = self.hook('import os; print(os.environ["CUSTOM_FOOTER_SESSION_ID"])')
